@@ -2,7 +2,7 @@
 
 Fork of [SDC Benchmark](https://github.com/Steamdeckchecker/SDC-Benchmark-), by Fabian Petrusky. The original BSD-3-Clause license and report renderer are retained.
 
-**Version 1.8.1** targets ArmadaOS (AYN Thor) and standard x86-64 SteamOS/Gamescope sessions. The backend is architecture-neutral Python with ctypes bindings to system Wayland and X11 libraries. ARM64 Gamescope frame capture and report export were verified on an AYN Thor Max running ArmadaOS. GPU frequency and battery telemetry corrections in 1.8.1 require an additional on-device test.
+**Version 1.8.2** targets ArmadaOS (AYN Thor) and standard x86-64 SteamOS/Gamescope sessions. The backend is architecture-neutral Python with ctypes bindings to system Wayland and X11 libraries. ARM64 Gamescope frame capture and report export were verified on an AYN Thor Max running ArmadaOS. GPU frequency and battery telemetry corrections in 1.8.1 require an additional on-device test.
 
 ## Installation
 
@@ -24,7 +24,7 @@ The backend searches the Decky user's runtime socket directory and ignores named
 
 ## Outputs
 
-Every session writes files to the Decky user's Downloads folder:
+Every session writes files to the Decky user's Downloads folder. The JSON and PNG header include the Steam game window's resolution at capture start if a tagged Xwayland window can be resolved. This is the window size, not guaranteed to match internal rendering resolution (e.g. dynamic resolution or FSR); an unavailable value is labeled UNKNOWN rather than substituting the panel size.
 
 - `benchmark_<timestamp>.csv`: individual presented frame intervals and derived FPS.
 - `benchmark_<timestamp>.telemetry.csv`: approximately one sample per second of available CPU utilization/frequencies, RAM/swap, GPU utilization/frequency, battery/power and temperatures.

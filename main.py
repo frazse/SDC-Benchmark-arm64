@@ -251,6 +251,7 @@ class Plugin:
         self.measurement_source = "Gamescope"
         self.report_language = "de"
         self.game_name = ""
+        self.game_resolution = None
         self.sample_count = 0
         self.downloads_dir = os.path.join(decky.DECKY_USER_HOME, "Downloads")
         self.logo_path = os.path.join(
@@ -260,7 +261,7 @@ class Plugin:
         )
 
     async def _main(self):
-        decky.logger.info("SDC Benchmark ARM64 1.8.1 initialized.")
+        decky.logger.info("SDC Benchmark ARM64 1.8.2 initialized.")
 
     async def _unload(self):
         self.stop_event.set()
@@ -374,6 +375,10 @@ class Plugin:
             user_home = decky.DECKY_USER_HOME
             app_id = GamescopeMetricsReader.get_focused_app_id()
             self.game_name = _resolve_game_name(app_id, user_home)
+            try:
+                self.game_resolution = GamescopeMetricsReader.get_game_resolution(app_id)
+            except Exception as error:
+                decky.logger.warning(f"Game window resolution unavailable: {error}")
             metrics_reader = GamescopeMetricsReader(user_home=user_home)
             metrics_reader.start(app_id)
             self.measurement_source = "Gamescope"
@@ -444,6 +449,7 @@ class Plugin:
                 "date": datetime.datetime.now().astimezone().isoformat(),
                 "architecture": platform.machine(), "kernel": platform.release(),
                 "gamescope_display": metrics_reader.display_name,
+                "game_window_resolution": self.game_resolution,
                 "source": "Gamescope presented-frame events", "duration_s": self.elapsed,
                 "frame_count": count, "average_fps": 1000 / (sum(frametimes) / count),
                 "1_percent_low_fps": low(.01), "0_1_percent_low_fps": low(.001),
@@ -482,6 +488,7 @@ class Plugin:
                 logo_path=self.logo_path,
                 language=self.report_language,
                 game_name=self.game_name,
+                game_resolution=self.game_resolution,
             )
             return True
         except Exception as error:

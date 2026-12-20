@@ -520,6 +520,123 @@ class GamescopeMetricsReader:
 
         raise GamescopeMetricsError("Keine fokussierte Gamescope-App gefunden")
 
+    @staticmethod
+    def get_game_resolution(app_id):
+        """Find the Xwayland window tagged with the recorded Steam app ID.
+
+        Window pixels are not necessarily the game's internal render resolution.
+        Never substitute the compositor root or physical display dimensions.
+        """
+        x11 = _load_library([ctypes.util.find_library("X11"), "libX11.so.6"])
+        ulong, uint, sint, ptr = ctypes.c_ulong, ctypes.c_uint, ctypes.c_int, ctypes.c_void_p
+        x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x11.XOpenDisplay.restype = ptr
+        x11.XDefaultRootWindow.argtypes = [ptr]
+        x11.XDefaultRootWindow.restype = ulong
+        x11.XInternAtom.argtypes = [ptr, ctypes.c_char_p, sint]
+        x11.XInternAtom.restype = ulong
+        x11.XGetWindowProperty.argtypes = [
+            ptr, ulong, ulong, ctypes.c_long, ctypes.c_long, sint, ulong,
+            ctypes.POINTER(ulong), ctypes.POINTER(sint), ctypes.POINTER(ulong),
+            ctypes.POINTER(ulong), ctypes.POINTER(ctypes.POINTER(ctypes.c_ubyte)),
+        ]
+        x11.XGetWindowProperty.restype = sint
+        x11.XQueryTree.argtypes = [ptr, ulong, ctypes.POINTER(ulong),
+                                  ctypes.POINTER(ulong), ctypes.POINTER(ctypes.POINTER(ulong)),
+                                  ctypes.POINTER(uint)]
+        x11.XQueryTree.restype = sint
+        x11.XGetGeometry.argtypes = [ptr, ulong, ctypes.POINTER(ulong),
+                                    ctypes.POINTER(sint), ctypes.POINTER(sint),
+                                    ctypes.POINTER(uint), ctypes.POINTER(uint),
+                                    ctypes.POINTER(uint), ctypes.POINTER(uint)]
+        x11.XGetGeometry.restype = sint
+        x11.XFree.argtypes = [ptr]
+        x11.XFree.restype = sint
+        x11.XCloseDisplay.argtypes = [ptr]
+        x11.XCloseDisplay.restype = sint
+        x11.XSync.argtypes = [ptr, sint]
+        x11.XSync.restype = sint
+        x11.XSetErrorHandler.argtypes = [ptr]
+        x11.XSetErrorHandler.restype = ptr
+
+        def property_value(display, window, name):
+            atom = x11.XInternAtom(display, name, 1)
+            if not atom:
+                return None
+            kind, count, after, fmt = ulong(), ulong(), ulong(), sint()
+            value_ptr = ctypes.POINTER(ctypes.c_ubyte)()
+            try:
+                status = x11.XGetWindowProperty(display, window, atom, 0, 1, 0, 0,
+                    ctypes.byref(kind), ctypes.byref(fmt), ctypes.byref(count),
+                    ctypes.byref(after), ctypes.byref(value_ptr))
+                if status == 0 and fmt.value == 32 and count.value and value_ptr:
+                    return int(ctypes.cast(value_ptr, ctypes.POINTER(ulong))[0] & 0xFFFFFFFF)
+            finally:
+                if value_ptr:
+                    x11.XFree(value_ptr)
+            return None
+
+        def geometry(display, window):
+            root, x, y = ulong(), sint(), sint()
+            width, height, border, depth = uint(), uint(), uint(), uint()
+            ok = x11.XGetGeometry(display, window, ctypes.byref(root), ctypes.byref(x),
+                ctypes.byref(y), ctypes.byref(width), ctypes.byref(height),
+                ctypes.byref(border), ctypes.byref(depth))
+            if ok and width.value > 0 and height.value > 0:
+                return width.value, height.value
+            return None
+
+        # XWayland windows can vanish during a query. Do not let Xlib's fatal
+        # default handler terminate Decky's backend over a missing window.
+        error_handler = ctypes.CFUNCTYPE(sint, ptr, ptr)(lambda _d, _e: 0)
+        old_handler = x11.XSetErrorHandler(ctypes.cast(error_handler, ptr))
+        candidates = []
+        try:
+            display_names = []
+            for path in sorted(glob.glob("/tmp/.X11-unix/X*")):
+                suffix = os.path.basename(path)[1:]
+                if suffix.isdigit():
+                    display_names.append(f":{suffix}")
+            for name in (os.environ.get("SDC_X11_DISPLAY"), os.environ.get("DISPLAY")):
+                if name and name not in display_names:
+                    display_names.insert(0, name)
+            for name in display_names:
+                display = x11.XOpenDisplay(os.fsencode(name))
+                if not display:
+                    continue
+                try:
+                    root = x11.XDefaultRootWindow(display)
+                    focused = property_value(display, root, b"GAMESCOPE_FOCUSED_WINDOW")
+                    children = ctypes.POINTER(ulong)()
+                    actual_root, parent, count = ulong(), ulong(), uint()
+                    try:
+                        if not x11.XQueryTree(display, root, ctypes.byref(actual_root),
+                            ctypes.byref(parent), ctypes.byref(children), ctypes.byref(count)):
+                            continue
+                        windows = list(children[:count.value]) if children else []
+                    finally:
+                        if children:
+                            x11.XFree(children)
+                    if focused and focused not in windows:
+                        windows.append(focused)
+                    for window in windows:
+                        if property_value(display, window, b"STEAM_GAME") != app_id:
+                            continue
+                        size = geometry(display, window)
+                        if size:
+                            w, h = size
+                            candidates.append((window == focused, w*h, w, h, name))
+                finally:
+                    x11.XSync(display, 0)
+                    x11.XCloseDisplay(display)
+        finally:
+            x11.XSetErrorHandler(old_handler)
+        if candidates:
+            focused, _, w, h, name = max(candidates)
+            return {"width": w, "height": h, "x11_display": name,
+                    "source": "focused Steam game window" if focused else "largest Steam game window"}
+        return None
+
     def __enter__(self):
         self.connect()
         return self

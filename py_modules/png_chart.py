@@ -405,6 +405,7 @@ def generate_benchmark_png(
     logo_path=None,
     language="en",
     game_name="",
+    game_resolution=None,
 ):
     """Create a 1920x1080 benchmark report using only the Python standard library."""
     cleaned = []
@@ -464,7 +465,11 @@ def generate_benchmark_png(
         report_title += " | " + str(game_name)
     report_title = _fit_text(canvas, report_title, 1160, scale=3)
     canvas.text(92, 14, report_title, TEXT, scale=3)
-    canvas.text(92, 45, f"{source} | {duration:.1f} S | {len(cleaned)} FRAMES", MUTED, scale=1)
+    resolution = "UNKNOWN"
+    if game_resolution:
+        resolution = f"{game_resolution['width']}X{game_resolution['height']}"
+    subtitle = f"{source} | {duration:.1f} S | {len(cleaned)} FRAMES | GAME WINDOW {resolution}"
+    canvas.text(92, 45, _fit_text(canvas, subtitle, 910, scale=1), MUTED, scale=1)
     created_at = datetime.datetime.now().strftime("%Y-%m-%d | %H:%M:%S")
     canvas.text(1254, 45, created_at, MUTED, scale=1, align="right")
 

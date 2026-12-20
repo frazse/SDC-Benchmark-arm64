@@ -28,6 +28,9 @@ class FakeReader:
     @staticmethod
     def get_focused_app_id():
         return 1030300
+    @staticmethod
+    def get_game_resolution(app_id):
+        return {"width":1920, "height":1080, "x11_display":":1", "source":"focused Steam game window"}
     def start(self, app_id):
         pass
     def poll(self, timeout):
@@ -59,6 +62,7 @@ class BenchmarkTests(unittest.TestCase):
                 self.assertTrue(pathlib.Path(plugin.last_png_path).exists())
                 summary = json.loads(pathlib.Path(plugin.last_summary_path).read_text())
                 self.assertAlmostEqual(summary["average_fps"], 50)
+                self.assertEqual(summary["game_window_resolution"]["width"], 1920)
                 self.assertAlmostEqual(summary["1_percent_low_fps"], 50)
                 with open(plugin.last_telemetry_path) as f:
                     self.assertGreaterEqual(len(list(csv.reader(f))), 2)
