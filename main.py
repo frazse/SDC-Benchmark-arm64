@@ -25,7 +25,7 @@ if PY_MODULES_DIR not in sys.path:
 
 from gamescope_metrics import GamescopeMetricsReader
 from png_chart import generate_benchmark_png
-from telemetry import Telemetry
+from telemetry import Telemetry, battery_capacity, battery_summary
 from session_metadata import collect_session_metadata, live_profile
 
 
@@ -399,6 +399,7 @@ class Plugin:
             telemetry_path = prefix + ".telemetry.csv"
             os.makedirs(self.downloads_dir, exist_ok=True)
             telemetry = Telemetry()
+            capacity = battery_capacity(telemetry.battery) if telemetry.battery else None
             start_time = time.monotonic()
             next_telemetry = start_time
             self.last_csv_path = csv_path
@@ -457,9 +458,10 @@ class Plugin:
             def low(fraction):
                 slow = frametimes[-max(1, math.ceil(count * fraction)):]
                 return 1000 / (sum(slow) / len(slow))
+            self.battery_metrics = battery_summary(telemetry_path, capacity)
             summary_path = prefix + ".json"
             summary = {
-                "schema_version": 1, "plugin_version": "1.8.4", "game": self.game_name, "app_id": app_id,
+                "schema_version": 1, "plugin_version": "1.8.5", "game": self.game_name, "app_id": app_id,
                 "date": datetime.datetime.now().astimezone().isoformat(),
                 "architecture": platform.machine(), "kernel": platform.release(),
                 "gamescope_display": metrics_reader.display_name,
@@ -471,6 +473,7 @@ class Plugin:
                 "max_frametime_ms": frametimes[-1],
                 "frames_csv": os.path.basename(csv_path),
                 "telemetry_csv": os.path.basename(telemetry_path),
+                "battery": self.battery_metrics,
             }
             with open(summary_path, "w", encoding="utf-8") as handle:
                 json.dump(summary, handle, indent=2)
@@ -505,8 +508,10 @@ class Plugin:
                 game_name=self.game_name,
                 game_resolution=self.game_resolution,
                 session_metadata=self.session_metadata,
+                battery_metrics=self.battery_metrics,
             )
             return True
         except Exception as error:
             decky.logger.warning(f"Diagramm konnte nicht erstellt werden: {error}")
             return False
+

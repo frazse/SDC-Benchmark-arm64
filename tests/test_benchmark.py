@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT))
 sys.modules["decky"] = types.SimpleNamespace(DECKY_USER_HOME="", logger=logging.getLogger("test"))
 import main
 from gamescope_metrics import GamescopeMetricsReader
-from telemetry import Telemetry, battery_readings
+from telemetry import Telemetry, battery_readings, battery_capacity, battery_summary
 from session_metadata import armada_settings, driver_metadata, live_profile
 
 class FakeReader:
@@ -107,6 +107,35 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(row["Battery_power_W"], 7.5)
         self.assertEqual(row["Battery_power_source"], "power_now (unverified)")
 
+    def test_battery_summary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            p = pathlib.Path(directory) / "telemetry.csv"
+            rows = [
+                {"Battery_status": "Discharging", "Battery_power_W": 4,
+                 "Battery_voltage_V": 4, "Battery_power_source": "voltage_now*current_now"},
+                {"Battery_status": "Discharging", "Battery_power_W": 6,
+                 "Battery_voltage_V": 4, "Battery_power_source": "voltage_now*current_now"},
+            ]
+            def calculate():
+                with p.open("w", newline="") as f:
+                    writer = csv.DictWriter(f, fieldnames=rows[0].keys())
+                    writer.writeheader()
+                    writer.writerows(rows)
+                return battery_summary(p, {"value": 6, "source": "charge_full"})
+            result = calculate()
+            self.assertEqual(result["average_power_W"], 5)
+            self.assertEqual(result["estimated_runtime_hours"], 4.8)
+            self.assertEqual(result["estimated_full_energy_Wh"], 24)
+            rows[1]["Battery_status"] = "Charging"
+            self.assertIsNone(calculate()["estimated_runtime_hours"])
+            rows[0]["Battery_power_source"] = "power_now (unverified)"
+            self.assertIsNone(calculate()["average_power_W"])
+
+    def test_battery_capacity(self):
+        with patch("telemetry.read", side_effect=lambda path:
+                   {"charge_full": "6784000", "charge_full_design": "5938000"}.get(os.path.basename(path), "")):
+            self.assertEqual(battery_capacity("/mock"), {"value": 6.784, "source": "charge_full"})
+
     def test_msm_devfreq_and_usage(self):
         gpu = "/sys/class/devfreq/3d00000.gpu"
         perf = "/sys/kernel/debug/dri/1/perf_now"
@@ -176,3 +205,4 @@ class BenchmarkTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

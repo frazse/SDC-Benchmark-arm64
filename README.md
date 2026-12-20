@@ -2,7 +2,7 @@
 
 Fork of [SDC Benchmark](https://github.com/Steamdeckchecker/SDC-Benchmark-), by Fabian Petrusky. The original BSD-3-Clause license and report renderer are retained.
 
-**Version 1.8.4** targets ArmadaOS (AYN Thor) and standard x86-64 SteamOS/Gamescope sessions. The backend is architecture-neutral Python with ctypes bindings to system Wayland and X11 libraries. ARM64 Gamescope frame capture and report export were verified on an AYN Thor Max running ArmadaOS. GPU frequency and battery telemetry corrections in 1.8.1 require an additional on-device test.
+**Version 1.8.5** targets ArmadaOS (AYN Thor) and standard x86-64 SteamOS/Gamescope sessions. The backend is architecture-neutral Python with ctypes bindings to system Wayland and X11 libraries. ARM64 Gamescope frame capture and report export were verified on an AYN Thor Max running ArmadaOS. GPU frequency and battery telemetry corrections in 1.8.1 require an additional on-device test.
 
 ## Installation
 
@@ -31,7 +31,7 @@ Every session writes files to the Decky user's Downloads folder. The JSON and PN
 - `benchmark_<timestamp>.json`: game, architecture, kernel, display, count and summary.
 - `benchmark_<timestamp>.png`: original SDC report, generated after recording.
 
-Unsupported or inaccessible sensors produce blank values, not artificial zeroes. GPU frequency uses MSM/Adreno `*.gpu/cur_freq` via devfreq when available. GPU utilization uses a readable, unambiguous MSM `perf_now` debugfs percentage if exposed by the kernel; otherwise it remains blank. Battery power uses the magnitude of `voltage_now * current_now` when both are available (with micro-unit conversion); raw `power_now`, voltage, signed current, temperature and source are also retained for auditing. If either measurement is unavailable, the raw driver power is used and marked unverified. Battery power is whole-device battery power, not APU TDP. The original PNG is frame-focused; telemetry plots and comparison UI are future work.
+Unsupported or inaccessible sensors produce blank values, not artificial zeroes. GPU frequency uses MSM/Adreno `*.gpu/cur_freq` via devfreq when available. GPU utilization uses a readable, unambiguous MSM `perf_now` debugfs percentage if exposed by the kernel; otherwise it remains blank. Battery power uses the magnitude of `voltage_now * current_now` when both are available (with micro-unit conversion); raw `power_now`, voltage, signed current, temperature and source are also retained for auditing. If either measurement is unavailable, the raw driver power is used and marked unverified. Battery power is whole-device battery power, not APU TDP. The PNG and JSON report average battery discharge in watts and estimated 100–0% battery runtime. The average uses valid voltage/current discharge samples at roughly one-second intervals. Runtime divides reported full energy (Wh), or full charge (Ah) times mean measured battery voltage, by average discharge power. Design capacity is a fallback. Runtime is omitted for incomplete, charging, or unverified readings; estimates assume the same load and are not a measured battery life result. The charge-based estimate can be optimistic at high state of charge. Telemetry plots and comparison UI are future work.
 
 Average FPS is calculated as the inverse of mean frame duration. Low FPS is the inverse of the mean duration of the slowest 1% / 0.1% of recorded frames.
 

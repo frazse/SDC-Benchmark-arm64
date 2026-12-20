@@ -1,4 +1,5 @@
 """Low-frequency, best-effort Linux telemetry. Empty fields mean unavailable."""
+import csv
 import glob
 import math
 import os
@@ -48,6 +49,52 @@ def battery_readings(path):
         result["Battery_power_W"] = round(abs(reported) / 1_000_000, 3)
         result["Battery_power_source"] = "power_now (unverified)"
     return result
+
+
+def battery_capacity(path):
+    """Prefer fuel-gauge full energy; otherwise use reported full charge."""
+    for name in ("energy_full", "charge_full", "energy_full_design", "charge_full_design"):
+        value = num(path + "/" + name)
+        if value is not None and value > 0:
+            return {"value": value / 1_000_000, "source": name}
+    return None
+
+
+def battery_summary(path, capacity):
+    """Summarize discharge samples only; no runtime while charging or with unknown power."""
+    with open(path, newline="", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    def positive(value):
+        try:
+            v = float(value)
+            return v if math.isfinite(v) and v > 0 else None
+        except (ValueError, TypeError):
+            return None
+    samples = [(positive(r.get("Battery_power_W")), positive(r.get("Battery_voltage_V", "")))
+               for r in rows if r.get("Battery_status", "").lower() == "discharging"
+               and r.get("Battery_power_source") == "voltage_now*current_now"]
+    samples = [(w, v) for w, v in samples if w is not None]
+    average = sum(w for w, _ in samples) / len(samples) if samples else None
+    energy = None
+    basis = None
+    if capacity:
+        basis = capacity["source"]
+        if basis.startswith("energy_"):
+            energy = capacity["value"]
+        elif samples and all(v is not None for _, v in samples):
+            energy = capacity["value"] * sum(v for _, v in samples) / len(samples)
+            basis += " * mean measured voltage"
+    # Require a meaningful, entirely discharging run for a full-charge estimate.
+    runtime = energy / average if energy and average and len(samples) >= 2 and len(samples) == len(rows) else None
+    return {
+        "average_power_W": round(average, 3) if average is not None else None,
+        "estimated_runtime_hours": round(runtime, 4) if runtime is not None else None,
+        "estimated_full_energy_Wh": round(energy, 3) if energy is not None else None,
+        "capacity_source": basis,
+        "valid_discharge_samples": len(samples),
+        "total_samples": len(rows),
+        "power_source": "voltage_now*current_now",
+    }
 
 
 def percent(path):
@@ -178,3 +225,4 @@ class Telemetry:
         for group, path in self.temps.items():
             result[group.upper() + "_temperature_C"] = scaled(path, 1000)
         return result
+

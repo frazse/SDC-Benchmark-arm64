@@ -407,6 +407,7 @@ def generate_benchmark_png(
     game_name="",
     game_resolution=None,
     session_metadata=None,
+    battery_metrics=None,
 ):
     """Create a 1920x1080 benchmark report using only the Python standard library."""
     cleaned = []
@@ -590,12 +591,25 @@ def generate_benchmark_png(
         _sidebar_metric(canvas, metric_x, y, metric_width, label, value, TEXT)
         y += 43
 
-    canvas.text(metric_x, y + 4, labels["thresholds"], TEXT, scale=2)
+    battery = battery_metrics or {}
+    canvas.text(metric_x, y + 4, "BATTERY", TEXT, scale=2)
     y += 39
-    canvas.fill_rect(metric_x, y + 3, 10, 10, GREEN)
-    canvas.text(metric_x + 18, y + 5, "60 FPS = 16.7 MS", MUTED, scale=1)
-    canvas.fill_rect(metric_x, y + 29, 10, 10, YELLOW)
-    canvas.text(metric_x + 18, y + 31, "30 FPS = 33.3 MS", MUTED, scale=1)
+    watts = battery.get("average_power_W")
+    runtime = battery.get("estimated_runtime_hours")
+    power_text = f"{watts:.2f} W" if watts is not None else "N/A"
+    if runtime is not None:
+        minutes = round(runtime * 60)
+        runtime_text = f"{minutes // 60}H {minutes % 60:02d}M"
+    else:
+        runtime_text = "N/A"
+    _sidebar_metric(canvas, metric_x, y, metric_width, "AVG DRAW", power_text, CYAN)
+    _sidebar_metric(canvas, metric_x, y + 37, metric_width, "EST. 100-0%", runtime_text, GREEN)
+    if runtime is not None:
+        energy = battery.get("estimated_full_energy_Wh")
+        canvas.text(metric_x, y + 63, f"EST. FULL CAPACITY: {energy:.1f} WH", MUTED, scale=1)
+    else:
+        canvas.text(metric_x, y + 63, "RUNTIME REQUIRES BATTERY DISCHARGE", MUTED, scale=1)
 
     canvas.write_png(output_path)
     return output_path
+
