@@ -25,7 +25,7 @@ if PY_MODULES_DIR not in sys.path:
 
 from gamescope_metrics import GamescopeMetricsReader
 from png_chart import generate_benchmark_png
-from telemetry import Telemetry, battery_capacity, battery_summary
+from telemetry import Telemetry, battery_capacity, battery_summary, gpu_summary
 from session_metadata import collect_session_metadata, live_profile
 
 
@@ -398,7 +398,7 @@ class Plugin:
             csv_path = prefix + ".csv"
             telemetry_path = prefix + ".telemetry.csv"
             os.makedirs(self.downloads_dir, exist_ok=True)
-            telemetry = Telemetry()
+            telemetry = Telemetry(app_id, user_home)
             capacity = battery_capacity(telemetry.battery) if telemetry.battery else None
             start_time = time.monotonic()
             next_telemetry = start_time
@@ -459,9 +459,10 @@ class Plugin:
                 slow = frametimes[-max(1, math.ceil(count * fraction)):]
                 return 1000 / (sum(slow) / len(slow))
             self.battery_metrics = battery_summary(telemetry_path, capacity)
+            self.gpu_metrics = gpu_summary(telemetry_path)
             summary_path = prefix + ".json"
             summary = {
-                "schema_version": 1, "plugin_version": "1.8.5", "game": self.game_name, "app_id": app_id,
+                "schema_version": 1, "plugin_version": "1.8.6", "game": self.game_name, "app_id": app_id,
                 "date": datetime.datetime.now().astimezone().isoformat(),
                 "architecture": platform.machine(), "kernel": platform.release(),
                 "gamescope_display": metrics_reader.display_name,
@@ -474,6 +475,7 @@ class Plugin:
                 "frames_csv": os.path.basename(csv_path),
                 "telemetry_csv": os.path.basename(telemetry_path),
                 "battery": self.battery_metrics,
+                "gpu": self.gpu_metrics,
             }
             with open(summary_path, "w", encoding="utf-8") as handle:
                 json.dump(summary, handle, indent=2)
@@ -509,6 +511,7 @@ class Plugin:
                 game_resolution=self.game_resolution,
                 session_metadata=self.session_metadata,
                 battery_metrics=self.battery_metrics,
+                gpu_metrics=self.gpu_metrics,
             )
             return True
         except Exception as error:

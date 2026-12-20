@@ -11,8 +11,20 @@ import ctypes.util
 import glob
 import os
 import stat
+import re
+import sys
 import select
 import time
+
+
+def decode_focus_display(fmt, data):
+    """Gamescope publishes a local X display name, sometimes as CARDINAL32."""
+    if fmt == 32:
+        data = b"".join((int(v) & 0xFFFFFFFF).to_bytes(4, sys.byteorder) for v in data)
+    elif fmt != 8:
+        return None
+    name = bytes(data).split(b"\0", 1)[0].decode("ascii", errors="ignore")
+    return name if re.fullmatch(r":[0-9]+(?:\.[0-9]+)?", name) else None
 
 
 class GamescopeMetricsError(RuntimeError):
@@ -522,7 +534,7 @@ class GamescopeMetricsReader:
 
     @staticmethod
     def get_game_resolution(app_id):
-        """Find the Xwayland window tagged with the recorded Steam app ID.
+        """Follow Gamescope graphics focus, or find a tagged Xwayland window.
 
         Window pixels are not necessarily the game's internal render resolution.
         Never substitute the compositor root or physical display dimensions.
@@ -576,6 +588,29 @@ class GamescopeMetricsReader:
                     x11.XFree(value_ptr)
             return None
 
+        def focus_display(display, root):
+            atom = x11.XInternAtom(display, b"GAMESCOPE_FOCUS_DISPLAY", 1)
+            if not atom:
+                return None
+            kind, count, after, fmt = ulong(), ulong(), ulong(), sint()
+            value_ptr = ctypes.POINTER(ctypes.c_ubyte)()
+            try:
+                status = x11.XGetWindowProperty(display, root, atom, 0, 8, 0, 0,
+                    ctypes.byref(kind), ctypes.byref(fmt), ctypes.byref(count),
+                    ctypes.byref(after), ctypes.byref(value_ptr))
+                if status != 0 or not count.value or not value_ptr:
+                    return None
+                if fmt.value == 32:
+                    data = ctypes.cast(value_ptr, ctypes.POINTER(ulong))[:count.value]
+                elif fmt.value == 8:
+                    data = ctypes.string_at(value_ptr, count.value)
+                else:
+                    return None
+                return decode_focus_display(fmt.value, data)
+            finally:
+                if value_ptr:
+                    x11.XFree(value_ptr)
+
         def geometry(display, window):
             root, x, y = ulong(), sint(), sint()
             width, height, border, depth = uint(), uint(), uint(), uint()
@@ -607,6 +642,27 @@ class GamescopeMetricsReader:
                 try:
                     root = x11.XDefaultRootWindow(display)
                     focused = property_value(display, root, b"GAMESCOPE_FOCUSED_WINDOW")
+                    # The focused app/window may be published on a different
+                    # Xwayland root than the game's own X11 server. Use the
+                    # compositor's graphics app ID and explicit target display.
+                    if focused and property_value(display, root, b"GAMESCOPE_FOCUSED_APP_GFX") == app_id:
+                        target_name = focus_display(display, root)
+                        if target_name:
+                            target = x11.XOpenDisplay(os.fsencode(target_name))
+                            if target:
+                                try:
+                                    target_root = x11.XDefaultRootWindow(target)
+                                    if focused != target_root:
+                                        tagged = property_value(target, focused, b"STEAM_GAME")
+                                        if tagged in (None, 0, app_id):
+                                            size = geometry(target, focused)
+                                            if size:
+                                                return {"width": size[0], "height": size[1],
+                                                        "x11_display": target_name,
+                                                        "source": "Gamescope graphics-focused window"}
+                                finally:
+                                    x11.XSync(target, 0)
+                                    x11.XCloseDisplay(target)
                     children = ctypes.POINTER(ulong)()
                     actual_root, parent, count = ulong(), ulong(), uint()
                     try:

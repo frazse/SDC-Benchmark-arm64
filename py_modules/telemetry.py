@@ -4,6 +4,8 @@ import glob
 import math
 import os
 
+from drm_busy import GameDRMBusy, matching_game_pids
+
 
 def read(path):
     try:
@@ -97,6 +99,28 @@ def battery_summary(path, capacity):
     }
 
 
+def gpu_summary(path):
+    with open(path, newline="", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    def mean(column):
+        values = []
+        for row in rows:
+            try:
+                value = float(row.get(column, ""))
+                if math.isfinite(value) and value >= 0:
+                    values.append(value)
+            except (TypeError, ValueError):
+                pass
+        return (round(sum(values) / len(values), 2), len(values)) if values else (None, 0)
+    system, system_n = mean("GPU_usage_pct")
+    game, game_n = mean("Game_GPU_usage_pct")
+    clock, clock_n = mean("GPU_frequency_MHz")
+    return {"system_average_pct": system, "system_samples": system_n,
+            "game_engine_average_pct": game, "game_engine_samples": game_n,
+            "average_clock_MHz": clock, "clock_samples": clock_n,
+            "game_engine_source": "MSM DRM fdinfo engine-time delta (unique game clients; capped at 100%)" if game_n else None}
+
+
 def percent(path):
     value = num(path)
     return round(value, 2) if value is not None and 0 <= value <= 100 else None
@@ -110,9 +134,10 @@ class Telemetry:
         "Battery_status", "CPU_temperature_C", "GPU_temperature_C",
         "Battery_voltage_V", "Battery_current_A", "Battery_reported_power_W",
         "Battery_power_source", "Battery_temperature_C", "GPU_frequency_sensor",
+        "Game_GPU_usage_pct", "Game_GPU_usage_source",
     ]
 
-    def __init__(self):
+    def __init__(self, app_id=None, user_home=None):
         self.previous_cpu = None
         self.clocks = sorted(glob.glob("/sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq"))
         batteries = sorted(glob.glob("/sys/class/power_supply/*"))
@@ -140,6 +165,7 @@ class Telemetry:
                 self.msm_perf = msm[0]
             elif len(candidates) == 1:
                 self.msm_perf = candidates[0]
+        self.game_gpu = GameDRMBusy(matching_game_pids(app_id, user_home)) if self.gpu_devfreq and not self.msm_perf and app_id else None
         self.temps = {}
         for path in sorted(glob.glob("/sys/class/thermal/thermal_zone*")):
             name = read(path + "/type").lower()
@@ -212,6 +238,11 @@ class Telemetry:
             if value is not None:
                 result["GPU_usage_pct"] = value
                 result["GPU_sensor"] = self.msm_perf
+        if self.game_gpu and "GPU_usage_pct" not in result:
+            value = self.game_gpu.sample()
+            if value is not None:
+                result["Game_GPU_usage_pct"] = value
+                result["Game_GPU_usage_source"] = "DRM fdinfo game-client engine time"
         if self.gpu_devfreq and result.get("GPU_frequency_MHz", "") == "":
             value = scaled(self.gpu_devfreq, 1_000_000)
             if value != "":

@@ -408,6 +408,7 @@ def generate_benchmark_png(
     game_resolution=None,
     session_metadata=None,
     battery_metrics=None,
+    gpu_metrics=None,
 ):
     """Create a 1920x1080 benchmark report using only the Python standard library."""
     cleaned = []
@@ -482,6 +483,13 @@ def generate_benchmark_png(
         details.append("TURNIP SET " + str(driver.get("label", driver.get("id", "UNKNOWN"))) + (" " + str(driver["version"]) if driver.get("version") else ""))
     if meta.get("fexProfile"):
         details.append("FEX " + str(meta["fexProfile"]))
+    gpu = gpu_metrics or {}
+    if gpu.get("system_average_pct") is not None:
+        details.append(f"GPU AVG {gpu['system_average_pct']:.1f}%")
+    elif gpu.get("game_engine_average_pct") is not None:
+        details.append(f"GAME GPU EST {gpu['game_engine_average_pct']:.1f}%")
+    if gpu.get("average_clock_MHz") is not None:
+        details.append(f"GPU CLK {gpu['average_clock_MHz']:.0f} MHZ")
     if details:
         canvas.text(92, 57, _fit_text(canvas, " | ".join(details), 1150, scale=1), MUTED, scale=1)
     created_at = datetime.datetime.now().strftime("%Y-%m-%d | %H:%M:%S")

@@ -18,8 +18,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.modules["decky"] = types.SimpleNamespace(DECKY_USER_HOME="", logger=logging.getLogger("test"))
 import main
-from gamescope_metrics import GamescopeMetricsReader
-from telemetry import Telemetry, battery_readings, battery_capacity, battery_summary
+from gamescope_metrics import GamescopeMetricsReader, decode_focus_display
+from drm_busy import parse_engine, busy_delta, GameDRMBusy
+from telemetry import Telemetry, battery_readings, battery_capacity, battery_summary, gpu_summary
 from session_metadata import armada_settings, driver_metadata, live_profile
 
 class FakeReader:
@@ -196,6 +197,48 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(run.call_count, 2)
         self.assertEqual(run.call_args.args[0][-1], "PerformanceProfile")
         self.assertNotIn("org.freedesktop.UPower.PowerProfiles", run.call_args.args[0])
+
+    def test_focus_display_decode(self):
+        self.assertEqual(decode_focus_display(8, b":2\0"), ":2")
+        self.assertEqual(decode_focus_display(32, [int.from_bytes(b":1\0\0", sys.byteorder)]), ":1")
+        self.assertIsNone(decode_focus_display(8, b"remote:0"))
+        self.assertIsNone(decode_focus_display(16, [1]))
+
+    def test_drm_engine_parse_and_delta(self):
+        text = "drm-driver: msm\ndrm-client-id: 12\ndrm-engine-gpu: 1500000000 ns\n"
+        key, value = parse_engine(text, "/gpu")
+        self.assertEqual(value, 1500000000)
+        self.assertEqual(key, ("/gpu", "msm", "12"))
+        self.assertIsNone(parse_engine(text.replace(" ns", ""), "/gpu"))
+        self.assertIsNone(parse_engine(text.replace("msm", "amdgpu"), "/gpu"))
+        self.assertEqual(busy_delta({key: 1000000000}, {key: value}, 1), 50)
+        self.assertIsNone(busy_delta({key: value}, {key: 0}, 1))
+        self.assertEqual(busy_delta({key: 0}, {key: 2000000000}, 1), 100)
+
+    def test_drm_duplicate_descriptors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = [pathlib.Path(directory) / str(i) for i in range(2)]
+            def write(value):
+                for path in paths:
+                    path.write_text(f"drm-driver: msm\ndrm-client-id: 7\ndrm-engine-gpu: {value} ns\n")
+            sampler = GameDRMBusy([])
+            sampler.fds = [(str(p), "/gpu") for p in paths]
+            sampler.next_refresh = float("inf")
+            write(1000000000)
+            with patch("drm_busy.time.monotonic", return_value=1):
+                self.assertIsNone(sampler.sample())
+            write(1400000000)
+            with patch("drm_busy.time.monotonic", return_value=2):
+                self.assertEqual(sampler.sample(), 40)
+
+    def test_gpu_summary_scope(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "telemetry.csv"
+            path.write_text("GPU_usage_pct,Game_GPU_usage_pct,GPU_frequency_MHz\n,30,220\n,50,475\n")
+            data = gpu_summary(path)
+            self.assertIsNone(data["system_average_pct"])
+            self.assertEqual(data["game_engine_average_pct"], 40)
+            self.assertEqual(data["average_clock_MHz"], 347.5)
 
     def test_telemetry(self):
         telemetry = Telemetry()
