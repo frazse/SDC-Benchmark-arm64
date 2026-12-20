@@ -260,7 +260,7 @@ class Plugin:
         )
 
     async def _main(self):
-        decky.logger.info("SDC Benchmark ARM64 1.8.0 initialized.")
+        decky.logger.info("SDC Benchmark ARM64 1.8.1 initialized.")
 
     async def _unload(self):
         self.stop_event.set()

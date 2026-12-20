@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT))
 sys.modules["decky"] = types.SimpleNamespace(DECKY_USER_HOME="", logger=logging.getLogger("test"))
 import main
 from gamescope_metrics import GamescopeMetricsReader
-from telemetry import Telemetry
+from telemetry import Telemetry, battery_readings
 
 class FakeReader:
     display_name = "fake-main"
@@ -82,6 +82,43 @@ class BenchmarkTests(unittest.TestCase):
             with patch.dict(os.environ, {"SDC_GAMESCOPE_DISPLAY":path}), \
                  patch("gamescope_metrics.os.stat", return_value=types.SimpleNamespace(st_mode=stat.S_IFSOCK)):
                 self.assertEqual(reader._display_candidates(), [os.fsencode(path)])
+
+    def test_thor_battery_power(self):
+        values = {"voltage_now": "4190189", "current_now": "-1124661",
+                  "power_now": "41705394", "capacity": "93", "status": "Discharging", "temp": "330"}
+        with patch("telemetry.read", side_effect=lambda path: values.get(os.path.basename(path), "")):
+            row = battery_readings("/mock/battery")
+        self.assertAlmostEqual(row["Battery_power_W"], 4.713, places=3)
+        self.assertAlmostEqual(row["Battery_reported_power_W"], 41.705, places=3)
+        self.assertEqual(row["Battery_power_source"], "voltage_now*current_now")
+        self.assertEqual(row["Battery_temperature_C"], 33)
+
+    def test_battery_power_fallback(self):
+        with patch("telemetry.read", side_effect=lambda path: "7500000" if path.endswith("/power_now") else ""):
+            row = battery_readings("/mock/battery")
+        self.assertEqual(row["Battery_power_W"], 7.5)
+        self.assertEqual(row["Battery_power_source"], "power_now (unverified)")
+
+    def test_msm_devfreq_and_usage(self):
+        gpu = "/sys/class/devfreq/3d00000.gpu"
+        perf = "/sys/kernel/debug/dri/1/perf_now"
+        def paths(pattern):
+            if pattern == "/sys/class/devfreq/*":
+                return ["/sys/class/devfreq/1d84000.ufshc", gpu]
+            if "perf_now" in pattern:
+                return [perf]
+            return []
+        values = {gpu + "/name": "3d00000.gpu", gpu + "/cur_freq": "295000000",
+                  perf: "53.2", os.path.dirname(perf) + "/name": "msm"}
+        with patch("telemetry.glob.glob", side_effect=paths), \
+             patch("telemetry.os.path.exists", side_effect=lambda path: path == gpu + "/cur_freq"), \
+             patch("telemetry.read", side_effect=lambda path: values.get(path, "")):
+            telemetry = Telemetry()
+            row = telemetry.sample(0)
+        self.assertEqual(row["GPU_frequency_MHz"], 295)
+        self.assertEqual(row["GPU_frequency_sensor"], gpu + "/cur_freq")
+        self.assertEqual(row["GPU_usage_pct"], 53.2)
+        self.assertEqual(row["GPU_sensor"], perf)
 
     def test_telemetry(self):
         telemetry = Telemetry()

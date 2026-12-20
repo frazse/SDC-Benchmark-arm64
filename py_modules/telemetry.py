@@ -1,5 +1,6 @@
 """Low-frequency, best-effort Linux telemetry. Empty fields mean unavailable."""
 import glob
+import math
 import os
 
 
@@ -13,7 +14,8 @@ def read(path):
 
 def num(path):
     try:
-        return float(read(path))
+        value = float(read(path))
+        return value if math.isfinite(value) else None
     except ValueError:
         return None
 
@@ -23,12 +25,44 @@ def scaled(path, divisor):
     return round(value / divisor, 3) if value is not None else ""
 
 
+def battery_readings(path):
+    """Use instantaneous V*I where available, keeping raw driver power for audit."""
+    result = {
+        "Battery_pct": scaled(path + "/capacity", 1),
+        "Battery_status": read(path + "/status"),
+        "Battery_temperature_C": scaled(path + "/temp", 10),
+    }
+    voltage = num(path + "/voltage_now")
+    current = num(path + "/current_now")
+    reported = num(path + "/power_now")
+    if voltage is not None and voltage > 0:
+        result["Battery_voltage_V"] = round(voltage / 1_000_000, 6)
+    if current is not None:
+        result["Battery_current_A"] = round(current / 1_000_000, 6)
+    if reported is not None:
+        result["Battery_reported_power_W"] = round(abs(reported) / 1_000_000, 3)
+    if voltage is not None and voltage > 0 and current is not None:
+        result["Battery_power_W"] = round(abs(voltage * current) / 1_000_000_000_000, 3)
+        result["Battery_power_source"] = "voltage_now*current_now"
+    elif reported is not None:
+        result["Battery_power_W"] = round(abs(reported) / 1_000_000, 3)
+        result["Battery_power_source"] = "power_now (unverified)"
+    return result
+
+
+def percent(path):
+    value = num(path)
+    return round(value, 2) if value is not None and 0 <= value <= 100 else None
+
+
 class Telemetry:
     fields = [
         "Timestamp_s", "CPU_usage_pct", "CPU_avg_frequency_MHz",
         "RAM_used_MiB", "RAM_total_MiB", "Swap_used_MiB", "GPU_usage_pct",
         "GPU_frequency_MHz", "GPU_sensor", "Battery_pct", "Battery_power_W",
         "Battery_status", "CPU_temperature_C", "GPU_temperature_C",
+        "Battery_voltage_V", "Battery_current_A", "Battery_reported_power_W",
+        "Battery_power_source", "Battery_temperature_C", "GPU_frequency_sensor",
     ]
 
     def __init__(self):
@@ -39,6 +73,26 @@ class Telemetry:
         self.gpu_busy = next(iter(sorted(glob.glob("/sys/class/drm/card[0-9]*/device/gpu_busy_percent"))), "")
         self.kgsl = "/sys/class/kgsl/kgsl-3d0"
         self.gpu_freq = next(iter(sorted(glob.glob("/sys/class/drm/card[0-9]*/device/pp_dpm_sclk"))), "")
+        # Freedreno/MSM on the Thor exposes the clock through the GPU
+        # devfreq device, independent of utilization support. Never pick UFS.
+        self.gpu_devfreq = ""
+        for path in sorted(glob.glob("/sys/class/devfreq/*")):
+            name = read(path + "/name").lower() or os.path.basename(path).lower()
+            if name.endswith(".gpu") and os.path.exists(path + "/cur_freq"):
+                self.gpu_devfreq = path + "/cur_freq"
+                break
+        # Some Gamescope-oriented kernels export a system-level MSM percent
+        # via debugfs perf_now. Only use it if the node is unambiguous and
+        # readable. No debugfs mount or permission changes.
+        self.msm_perf = ""
+        if self.gpu_devfreq:
+            candidates = [p for p in sorted(glob.glob("/sys/kernel/debug/dri/[0-9]*/perf_now"))
+                          if percent(p) is not None]
+            msm = [p for p in candidates if "msm" in read(os.path.join(os.path.dirname(p), "name")).lower()]
+            if len(msm) == 1:
+                self.msm_perf = msm[0]
+            elif len(candidates) == 1:
+                self.msm_perf = candidates[0]
         self.temps = {}
         for path in sorted(glob.glob("/sys/class/thermal/thermal_zone*")):
             name = read(path + "/type").lower()
@@ -81,8 +135,10 @@ class Telemetry:
             result["Swap_used_MiB"] = round((mem["SwapTotal"] - mem["SwapFree"]) / 1024, 2)
 
         if self.gpu_busy:
-            result["GPU_usage_pct"] = scaled(self.gpu_busy, 1)
-            result["GPU_sensor"] = self.gpu_busy
+            value = percent(self.gpu_busy)
+            if value is not None:
+                result["GPU_usage_pct"] = value
+                result["GPU_sensor"] = self.gpu_busy
             # Read the active AMD DPM level; leave blank if not exposed.
             if self.gpu_freq:
                 for line in read(self.gpu_freq).splitlines():
@@ -101,18 +157,24 @@ class Telemetry:
             except ValueError:
                 pass
             result["GPU_frequency_MHz"] = scaled(self.kgsl + "/gpuclk", 1_000_000)
+            if result["GPU_frequency_MHz"] != "":
+                result["GPU_frequency_sensor"] = self.kgsl + "/gpuclk"
+
+        if self.msm_perf and "GPU_usage_pct" not in result:
+            value = percent(self.msm_perf)
+            if value is not None:
+                result["GPU_usage_pct"] = value
+                result["GPU_sensor"] = self.msm_perf
+        if self.gpu_devfreq and result.get("GPU_frequency_MHz", "") == "":
+            value = scaled(self.gpu_devfreq, 1_000_000)
+            if value != "":
+                result["GPU_frequency_MHz"] = value
+                result["GPU_frequency_sensor"] = self.gpu_devfreq
+        if self.gpu_freq and "GPU_frequency_MHz" in result and "GPU_frequency_sensor" not in result:
+            result["GPU_frequency_sensor"] = self.gpu_freq
 
         if self.battery:
-            p = self.battery
-            result["Battery_pct"] = scaled(p + "/capacity", 1)
-            result["Battery_status"] = read(p + "/status")
-            power = num(p + "/power_now")
-            if power is None:
-                current, voltage = num(p + "/current_now"), num(p + "/voltage_now")
-                if current is not None and voltage is not None:
-                    power = abs(current * voltage) / 1_000_000
-            if power is not None:
-                result["Battery_power_W"] = round(abs(power) / 1_000_000, 3)
+            result.update(battery_readings(self.battery))
         for group, path in self.temps.items():
             result[group.upper() + "_temperature_C"] = scaled(path, 1000)
         return result

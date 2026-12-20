@@ -2,7 +2,7 @@
 
 Fork of [SDC Benchmark](https://github.com/Steamdeckchecker/SDC-Benchmark-), by Fabian Petrusky. The original BSD-3-Clause license and report renderer are retained.
 
-**Version 1.8.0** targets ArmadaOS (AYN Thor) and standard x86-64 SteamOS/Gamescope sessions. The backend is architecture-neutral Python with ctypes bindings to system Wayland and X11 libraries. Actual ARM64 Gamescope capture has not yet been verified.
+**Version 1.8.1** targets ArmadaOS (AYN Thor) and standard x86-64 SteamOS/Gamescope sessions. The backend is architecture-neutral Python with ctypes bindings to system Wayland and X11 libraries. ARM64 Gamescope frame capture and report export were verified on an AYN Thor Max running ArmadaOS. GPU frequency and battery telemetry corrections in 1.8.1 require an additional on-device test.
 
 ## Installation
 
@@ -31,10 +31,10 @@ Every session writes files to the Decky user's Downloads folder:
 - `benchmark_<timestamp>.json`: game, architecture, kernel, display, count and summary.
 - `benchmark_<timestamp>.png`: original SDC report, generated after recording.
 
-Unsupported or inaccessible sensors produce blank values, not artificial zeroes. GPU utilization on the Thor's Freedreno driver is not guaranteed. Battery power is whole-device power, not APU TDP. The original PNG is frame-focused; telemetry plots and comparison UI are future work.
+Unsupported or inaccessible sensors produce blank values, not artificial zeroes. GPU frequency uses MSM/Adreno `*.gpu/cur_freq` via devfreq when available. GPU utilization uses a readable, unambiguous MSM `perf_now` debugfs percentage if exposed by the kernel; otherwise it remains blank. Battery power uses the magnitude of `voltage_now * current_now` when both are available (with micro-unit conversion); raw `power_now`, voltage, signed current, temperature and source are also retained for auditing. If either measurement is unavailable, the raw driver power is used and marked unverified. Battery power is whole-device battery power, not APU TDP. The original PNG is frame-focused; telemetry plots and comparison UI are future work.
 
 Average FPS is calculated as the inverse of mean frame duration. Low FPS is the inverse of the mean duration of the slowest 1% / 0.1% of recorded frames.
 
 ## Development
 
-The checked-in frontend bundle is architecture-independent. The source is in `src/index.tsx`; the workflow packages the checked-in bundle. Python tests use mock frame events; real device testing is required. The initial ARM64 fork retains upstream branding and license.
+The checked-in frontend bundle is architecture-independent. The source is in `src/index.tsx`; the workflow packages the checked-in bundle. Python tests use mock frame events; additional real device testing is required. The initial ARM64 fork retains upstream branding and license.
