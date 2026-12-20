@@ -263,7 +263,7 @@ class Plugin:
         )
 
     async def _main(self):
-        decky.logger.info("SDC Benchmark ARM64 1.8.3 initialized.")
+        decky.logger.info("SDC Benchmark ARM64 1.8.4 initialized.")
 
     async def _unload(self):
         self.stop_event.set()
@@ -459,7 +459,7 @@ class Plugin:
                 return 1000 / (sum(slow) / len(slow))
             summary_path = prefix + ".json"
             summary = {
-                "schema_version": 1, "game": self.game_name, "app_id": app_id,
+                "schema_version": 1, "plugin_version": "1.8.4", "game": self.game_name, "app_id": app_id,
                 "date": datetime.datetime.now().astimezone().isoformat(),
                 "architecture": platform.machine(), "kernel": platform.release(),
                 "gamescope_display": metrics_reader.display_name,

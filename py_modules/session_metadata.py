@@ -35,10 +35,14 @@ def object_file(path):
 def live_profile(armada):
     requests = []
     if armada:
-        requests.append(("org.armada.Power", "/org/armada/Power",
-                         "com.steampowered.SteamOSManager1.PerformanceProfile1", "Profile"))
-    requests.append(("org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles",
-                     "org.freedesktop.UPower.PowerProfiles", "ActiveProfile"))
+        requests.extend([
+            ("org.armada.Power", "/org/armada/Power", "org.armada.Power1", "Profile"),
+            ("org.armada.Power", "/org/armada/Power",
+             "com.steampowered.SteamOSManager1.PerformanceProfile1", "PerformanceProfile"),
+        ])
+    else:
+        requests.append(("org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles",
+                         "org.freedesktop.UPower.PowerProfiles", "ActiveProfile"))
     for service, path, interface, prop in requests:
         try:
             result = subprocess.run(["busctl", "--system", "--timeout=1s", "get-property",

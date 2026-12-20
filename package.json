@@ -1,6 +1,6 @@
 {
   "name": "sdc-benchmark",
-  "version": "1.8.3",
+  "version": "1.8.4",
   "description": "Multilingual Decky benchmark tool with Gamescope capture and CapFrameX-inspired PNG reports",
   "type": "module",
   "scripts": {

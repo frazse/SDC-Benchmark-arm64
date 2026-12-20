@@ -2,7 +2,7 @@
 
 Fork of [SDC Benchmark](https://github.com/Steamdeckchecker/SDC-Benchmark-), by Fabian Petrusky. The original BSD-3-Clause license and report renderer are retained.
 
-**Version 1.8.3** targets ArmadaOS (AYN Thor) and standard x86-64 SteamOS/Gamescope sessions. The backend is architecture-neutral Python with ctypes bindings to system Wayland and X11 libraries. ARM64 Gamescope frame capture and report export were verified on an AYN Thor Max running ArmadaOS. GPU frequency and battery telemetry corrections in 1.8.1 require an additional on-device test.
+**Version 1.8.4** targets ArmadaOS (AYN Thor) and standard x86-64 SteamOS/Gamescope sessions. The backend is architecture-neutral Python with ctypes bindings to system Wayland and X11 libraries. ARM64 Gamescope frame capture and report export were verified on an AYN Thor Max running ArmadaOS. GPU frequency and battery telemetry corrections in 1.8.1 require an additional on-device test.
 
 ## Installation
 
@@ -37,7 +37,7 @@ Average FPS is calculated as the inverse of mean frame duration. Low FPS is the 
 
 ## Benchmark session metadata
 
-The PNG header includes the active performance profile and configured Armada Turnip driver label/version (when available), plus the FEX preset. The JSON includes the source of each value, actual CPU policy frequency limits/governors and GPU devfreq limits, OS build and device model, and the profile observed at the end of the run. The profile is queried from the live system D-Bus power service; any saved profile fallback is explicitly labeled non-live. Armada Control global/per-game driver choices are resolved using the OS configuration, including disabled per-game overrides and custom drivers. This is the configured driver, not proof of what the game loaded. The plugin also records Vulkan manifest overrides, compatibility tool names and known graphics libraries observed in matching game processes when accessible. No arbitrary environment variables or process command lines are saved. Metadata collection is bounded and occurs before recording and after stopping, not in the frame sampling loop. Missing values are omitted or null; no system settings are changed.
+The PNG header includes the active performance profile and configured Armada Turnip driver label/version (when available), plus the FEX preset. The JSON includes the source of each value, actual CPU policy frequency limits/governors and GPU devfreq limits, OS build and device model, and the profile observed at the end of the run. On Armada, the profile is queried from Armada's native D-Bus power interface (with SteamOS-compatible property fallback); any saved profile fallback is explicitly labeled non-live. The generic UPower profile is used only on non-Armada systems because it can disagree with Armada's active profile. Armada Control global/per-game driver choices are resolved using the OS configuration, including disabled per-game overrides and custom drivers. This is the configured driver, not proof of what the game loaded. The plugin also records Vulkan manifest overrides, compatibility tool names and known graphics libraries observed in matching game processes when accessible. No arbitrary environment variables or process command lines are saved. Metadata collection is bounded and occurs before recording and after stopping, not in the frame sampling loop. Missing values are omitted or null; no system settings are changed.
 
 ## Development
 

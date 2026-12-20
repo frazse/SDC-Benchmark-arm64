@@ -154,6 +154,19 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(result["name"], "Eco")
         self.assertTrue(result["live"])
         self.assertIn("org.armada.Power", run.call_args.args[0])
+        self.assertIn("org.armada.Power1", run.call_args.args[0])
+        self.assertEqual(run.call_args.args[0][-1], "Profile")
+
+    def test_armada_profile_fallback_never_uses_unrelated_ppd(self):
+        failed = types.SimpleNamespace(returncode=1, stdout="")
+        with patch("session_metadata.subprocess.run", return_value=failed) as run, \
+             patch("session_metadata.read_text", return_value="profile=eco\n"):
+            result = live_profile(True)
+        self.assertFalse(result["live"])
+        self.assertEqual(result["name"], "Eco")
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args.args[0][-1], "PerformanceProfile")
+        self.assertNotIn("org.freedesktop.UPower.PowerProfiles", run.call_args.args[0])
 
     def test_telemetry(self):
         telemetry = Telemetry()
