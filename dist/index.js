@@ -90,209 +90,76 @@ function FaChartLine (props) {
   return GenIcon({"attr":{"viewBox":"0 0 448 512"},"child":[{"tag":"path","attr":{"d":"M400 32H48C21.5 32 0 53.5 0 80v352c0 26.5 21.5 48 48 48h352c26.5 0 48-21.5 48-48V80c0-26.5-21.5-48-48-48z"},"child":[]}]})(props);
 }
 
+const h = SP_REACT.createElement;
+const { useState, useEffect } = SP_REACT;
+const { ButtonItem, Field, PanelSection, PanelSectionRow, staticClasses } = DFL;
 const startBenchmark = callable("start_benchmark");
 const stopBenchmark = callable("stop_benchmark");
 const getStatus = callable("get_status");
-const getLastPngPreview = callable("get_last_png_preview");
-const withTimeout = (request, action, timeoutMs = 5000) => new Promise((resolve, reject) => {
-    const timer = window.setTimeout(() => reject(new Error(`${action}: Das Backend antwortet nicht.`)), timeoutMs);
-    request.then((result) => {
-        window.clearTimeout(timer);
-        resolve(result);
-    }, (error) => {
-        window.clearTimeout(timer);
-        reject(error);
-    });
-});
-const errorMessage = (error, fallback) => error instanceof Error && error.message ? error.message : fallback;
-const formatDuration = (seconds) => {
-    if (seconds < 60) {
-        return `${seconds} Sekunden`;
-    }
-    const minutes = Math.floor(seconds / 60);
-    const remainingSeconds = seconds % 60;
-    const minuteText = minutes === 1 ? "1 Minute" : `${minutes} Minuten`;
-    return remainingSeconds
-        ? `${minuteText} ${remainingSeconds} Sekunden`
-        : minuteText;
-};
-function BenchmarkPreviewModal({ dataUrl, path, closeModal, }) {
-    return (SP_JSX.jsx(DFL.ConfirmModal, { bAlertDialog: true, bAllowFullSize: true, closeModal: closeModal, onOK: closeModal, strTitle: "Letzter Benchmark-Bericht", strOKButtonText: "Schlie\u00DFen", children: SP_JSX.jsxs("div", { style: { width: "100%", maxWidth: "1280px" }, children: [SP_JSX.jsx("img", { src: dataUrl, alt: "Letzter SDC-Benchmark-Bericht", style: {
-                        display: "block",
-                        width: "100%",
-                        height: "auto",
-                        borderRadius: "8px",
-                    } }), SP_JSX.jsx("div", { style: {
-                        marginTop: "10px",
-                        fontSize: "0.75em",
-                        opacity: 0.75,
-                        wordBreak: "break-all",
-                    }, children: path })] }) }));
-}
-// Erzeugt den Start-/Endton ohne zusätzliche Audiodateien.
-const playBeep = (frequency = 880, durationMs = 250) => {
-    try {
-        const AudioContextClass = window.AudioContext ??
-            window
-                .webkitAudioContext;
-        if (!AudioContextClass) {
-            return;
-        }
-        const audioContext = new AudioContextClass();
-        const oscillator = audioContext.createOscillator();
-        const gain = audioContext.createGain();
-        oscillator.type = "sine";
-        oscillator.frequency.setValueAtTime(frequency, audioContext.currentTime);
-        gain.gain.setValueAtTime(0.1, audioContext.currentTime);
-        oscillator.connect(gain);
-        gain.connect(audioContext.destination);
-        oscillator.start();
-        window.setTimeout(() => {
-            oscillator.stop();
-            void audioContext.close();
-        }, durationMs);
-    }
-    catch (error) {
-        console.error("SDC Benchmark: Audio-Fehler", error);
-    }
-};
+const getPreview = callable("get_last_png_preview");
 function Content() {
-    const [duration, setDuration] = SP_REACT.useState(60);
-    const [isRunning, setIsRunning] = SP_REACT.useState(false);
-    const [statusText, setStatusText] = SP_REACT.useState("Bereit");
-    const [lastCsv, setLastCsv] = SP_REACT.useState("");
-    const [lastPng, setLastPng] = SP_REACT.useState("");
-    const [measurementSource, setMeasurementSource] = SP_REACT.useState("Gamescope");
-    const [previewLoading, setPreviewLoading] = SP_REACT.useState(false);
-    const [previewError, setPreviewError] = SP_REACT.useState("");
-    const previousStatus = SP_REACT.useRef("Idle");
-    SP_REACT.useEffect(() => {
-        let active = true;
-        let requestPending = false;
-        const pollStatus = async () => {
-            if (requestPending) {
-                return;
-            }
-            requestPending = true;
-            try {
-                const result = await withTimeout(getStatus(), "Statusabfrage", 3000);
-                if (!active) {
-                    return;
-                }
-                setIsRunning(result.is_running);
-                setLastCsv(result.last_csv || "");
-                setLastPng(result.last_png || "");
-                setMeasurementSource(result.source || "Gamescope");
-                if (previousStatus.current === "Countdown" && result.status === "Running") {
-                    playBeep(880, 300);
-                }
-                else if (previousStatus.current === "Running" &&
-                    result.status === "Finished") {
-                    playBeep(1046, 200);
-                    window.setTimeout(() => playBeep(1318, 300), 250);
-                }
-                previousStatus.current = result.status;
-                switch (result.status) {
-                    case "Countdown":
-                        setStatusText(`Startet in ${result.countdown}s … (ins Spiel wechseln!)`);
-                        break;
-                    case "Running":
-                        setStatusText(`Benchmark läuft – noch ${result.time_left}s · ${result.sample_count} Frames`);
-                        break;
-                    case "Finished":
-                        setStatusText(`Benchmark abgeschlossen! ${result.sample_count} Frames erfasst.`);
-                        break;
-                    case "Stopped":
-                        setStatusText("Abgebrochen.");
-                        break;
-                    case "Error":
-                        setStatusText(`Fehler: ${result.error || "Unbekannter Fehler"}`);
-                        break;
-                    default:
-                        setStatusText("Bereit");
-                }
-            }
-            catch (error) {
-                if (active) {
-                    console.error("SDC Benchmark: Statusabfrage fehlgeschlagen", error);
-                    setIsRunning(false);
-                    setStatusText(`${errorMessage(error, "Backend nicht erreichbar")} ` +
-                        "Plugin oder Decky bitte neu starten.");
-                }
-            }
-            finally {
-                requestPending = false;
-            }
-        };
-        void pollStatus();
-        const interval = window.setInterval(() => void pollStatus(), 500);
-        return () => {
-            active = false;
-            window.clearInterval(interval);
-        };
-    }, []);
-    const handleStart = async () => {
-        setStatusText("Initialisiere …");
-        try {
-            const result = await withTimeout(startBenchmark(duration), "Benchmark-Start");
-            if (result.status === "error") {
-                setStatusText(result.message || "Start fehlgeschlagen");
-            }
-            else {
-                setIsRunning(true);
-                setStatusText("Start bestätigt – Countdown läuft …");
-            }
-        }
-        catch (error) {
-            console.error("SDC Benchmark: Start fehlgeschlagen", error);
-            setIsRunning(false);
-            setStatusText(`${errorMessage(error, "Start fehlgeschlagen")} ` +
-                "Plugin oder Decky bitte neu starten.");
-        }
-    };
-    const handleStop = async () => {
-        try {
-            await withTimeout(stopBenchmark(), "Benchmark-Abbruch");
-        }
-        catch (error) {
-            console.error("SDC Benchmark: Abbruch fehlgeschlagen", error);
-            setStatusText(errorMessage(error, "Abbruch fehlgeschlagen"));
-        }
-    };
-    const handlePreview = async () => {
-        setPreviewLoading(true);
-        setPreviewError("");
-        try {
-            const result = await withTimeout(getLastPngPreview(), "PNG-Vorschau", 8000);
-            if (result.status === "error" || !result.data_url) {
-                setPreviewError(result.message || "PNG-Vorschau konnte nicht geladen werden.");
-                return;
-            }
-            DFL.showModal(SP_JSX.jsx(BenchmarkPreviewModal, { dataUrl: result.data_url, path: result.path || lastPng }), undefined, {
-                strTitle: "SDC Benchmark",
-                bHideMainWindowForPopouts: false,
-                bNeverPopOut: true,
-            });
-        }
-        catch (error) {
-            console.error("SDC Benchmark: PNG-Vorschau fehlgeschlagen", error);
-            setPreviewError(errorMessage(error, "PNG-Vorschau fehlgeschlagen"));
-        }
-        finally {
-            setPreviewLoading(false);
-        }
-    };
-    return (SP_JSX.jsxs(DFL.PanelSection, { title: "Benchmark Tool", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.SliderField, { label: "Benchmark-Dauer", description: `Gewählte Laufzeit: ${formatDuration(duration)} (${duration} s)`, value: duration, min: 30, max: 360, step: 30, showValue: true, valueSuffix: " Sekunden", disabled: isRunning, onChange: setDuration }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.Field, { label: "Status", childrenLayout: "below", children: statusText }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.Field, { label: "Messquelle", children: measurementSource }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: !isRunning ? (SP_JSX.jsxs(DFL.ButtonItem, { layout: "below", onClick: () => void handleStart(), children: [SP_JSX.jsx(FaPlay, { style: { marginRight: "8px" } }), " Starten (5 s Verz\u00F6gerung)"] })) : (SP_JSX.jsxs(DFL.ButtonItem, { layout: "below", onClick: () => void handleStop(), children: [SP_JSX.jsx(FaStop, { style: { marginRight: "8px" } }), " Abbrechen"] })) }), lastCsv && (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.Field, { label: "CSV-Datei", childrenLayout: "below", children: SP_JSX.jsx("div", { style: { fontSize: "0.8em", wordBreak: "break-all" }, children: lastCsv }) }) })), lastPng && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.ButtonItem, { layout: "below", disabled: previewLoading, onClick: () => void handlePreview(), children: [SP_JSX.jsx(FaImage, { style: { marginRight: "8px" } }), previewLoading ? "Lade Vorschau …" : "Letztes PNG anzeigen"] }) }), previewError && (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.Field, { label: "Vorschau-Fehler", childrenLayout: "below", children: previewError }) })), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.Field, { label: "Diagramm PNG", childrenLayout: "below", children: SP_JSX.jsx("div", { style: { fontSize: "0.8em", wordBreak: "break-all" }, children: lastPng }) }) })] }))] }));
+  const [status, setStatus] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState("");
+  useEffect(() => {
+    let active = true;
+    let pending = false;
+    async function refresh() {
+      if (pending) return;
+      pending = true;
+      try {
+        const next = await getStatus();
+        if (active) setStatus(next);
+      } catch (e) {
+        if (active) setError(String(e));
+      } finally { pending = false; }
+    }
+    void refresh();
+    const timer = setInterval(refresh, 1000);
+    return () => { active = false; clearInterval(timer); };
+  }, []);
+  const running = Boolean(status?.is_running);
+  const finalizing = ["Stopping", "Finalizing", "Finished", "Error"].includes(status?.status ?? "");
+  async function toggle() {
+    setBusy(true);
+    setError("");
+    setPreview("");
+    try {
+      const result = running ? await stopBenchmark() : await startBenchmark(0, "en");
+      if (result?.status === "error") setError(result.message || "Unable to start recording");
+      setStatus(await getStatus());
+    } catch (e) { setError(String(e)); }
+    finally { setBusy(false); }
+  }
+  async function showReport() {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await getPreview();
+      if (result.status === "success" && result.data_url) setPreview(result.data_url);
+      else setError(result.message || "No report available");
+    } catch (e) { setError(String(e)); }
+    finally { setBusy(false); }
+  }
+  let detail = status?.status ?? "Connecting…";
+  if (status?.status === "Countdown") detail = "Return to game: " + status.countdown + "s";
+  if (status?.status === "Running") detail = "Recording • " + status.elapsed + "s • " + status.sample_count + " frames";
+  if (status?.status === "Finalizing") detail = "Saving and generating report…";
+  if (status?.status === "Finished") detail = "Saved " + status.sample_count + " frames";
+  return h(PanelSection, {title:"Benchmark"},
+    h(PanelSectionRow, null, h(Field, {label:"Status", childrenLayout:"below"}, detail)),
+    status?.game_name ? h(PanelSectionRow, null, h(Field, {label:"Game", childrenLayout:"below"}, status.game_name)) : null,
+    h(PanelSectionRow, null, h(ButtonItem, {layout:"below", disabled:!status || busy || (running && finalizing), onClick:toggle},
+      running ? "Stop and save" : "Start recording (5s delay)")),
+    status?.error || error ? h(PanelSectionRow, null, h(Field, {label:"Error",childrenLayout:"below"}, status?.error || error)) : null,
+    !running && status?.last_png ? h(PanelSectionRow, null, h(ButtonItem, {layout:"below", disabled:busy, onClick:preview ? () => setPreview("") : showReport}, preview ? "Hide report" : "Show last report")) : null,
+    preview ? h(PanelSectionRow, null, h("img", {src:preview, alt:"Benchmark report", style:{width:"100%", height:"auto"}})) : null,
+    !running && status?.last_csv ? h(PanelSectionRow, null, h(Field, {label:"Files saved in Downloads", childrenLayout:"below"}, h("div", {style:{fontSize:"0.8em",wordBreak:"break-all"}}, status.last_csv))) : null
+  );
 }
-var index = definePlugin(() => ({
-    name: "SDC Benchmark",
-    titleView: SP_JSX.jsx("div", { className: DFL.staticClasses.Title, children: "SDC Benchmark" }),
-    content: SP_JSX.jsx(Content, {}),
-    icon: SP_JSX.jsx(FaChartLine, {}),
-    onDismount() {
-        console.log("SDC Benchmark wurde entladen");
-    },
+const index = definePlugin(() => ({
+  name:"SDC Benchmark", titleView:h("div", {className:staticClasses.Title}, "SDC Benchmark"),
+  content:h(Content), icon:h(FaChartLine), onDismount() {}
 }));
-
-export { index as default };
-//# sourceMappingURL=index.js.map
+export default index;

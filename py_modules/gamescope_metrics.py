@@ -10,6 +10,7 @@ import ctypes
 import ctypes.util
 import glob
 import os
+import stat
 import select
 import time
 
@@ -124,7 +125,9 @@ class GamescopeMetricsReader:
     PERFORMANCE_FEATURE = 7
     REQUEST_PERFORMANCE_STATS_OPCODE = 6
 
-    def __init__(self):
+    def __init__(self, user_home=None):
+        self.user_home = user_home
+        self.display_name = ""
         self._wayland = _load_library(
             [ctypes.util.find_library("wayland-client"), "libwayland-client.so.0"]
         )
@@ -204,25 +207,41 @@ class GamescopeMetricsReader:
         self._wayland.wl_proxy_marshal_flags.restype = ctypes.c_void_p
 
     def _display_candidates(self):
-        candidates = [None]
-        runtime_dir = os.environ.get("XDG_RUNTIME_DIR")
-        if not runtime_dir:
-            for uid in (os.getuid(), 1000):
-                uid_runtime = f"/run/user/{uid}"
-                if os.path.isdir(uid_runtime):
-                    runtime_dir = uid_runtime
-                    os.environ["XDG_RUNTIME_DIR"] = runtime_dir
-                    break
-
-        if runtime_dir:
+        override = os.environ.get("SDC_GAMESCOPE_DISPLAY")
+        runtime_dirs = []
+        if self.user_home:
+            try:
+                runtime_dirs.append(f"/run/user/{os.stat(self.user_home).st_uid}")
+            except OSError:
+                pass
+        runtime_dirs.extend([os.environ.get("XDG_RUNTIME_DIR"), f"/run/user/{os.getuid()}"])
+        candidates = []
+        def add(path):
+            try:
+                if stat.S_ISSOCK(os.stat(path).st_mode) and path not in candidates:
+                    candidates.append(path)
+            except OSError:
+                pass
+        if override:
+            if os.path.isabs(override):
+                add(override)
+            else:
+                for directory in runtime_dirs:
+                    if directory:
+                        add(os.path.join(directory, override))
+            return [os.fsencode(path) for path in candidates]
+        for directory in dict.fromkeys(runtime_dirs):
+            if not directory:
+                continue
             for pattern in ("gamescope-*", "wayland-*"):
-                for path in sorted(glob.glob(os.path.join(runtime_dir, pattern))):
-                    if path.endswith(".lock") or not os.path.exists(path):
+                for path in sorted(glob.glob(os.path.join(directory, pattern))):
+                    name = os.path.basename(path).lower()
+                    if any(word in name for word in ("secondary", "bottom")):
                         continue
-                    name = os.path.basename(path).encode("utf-8")
-                    if name not in candidates:
-                        candidates.append(name)
-        return candidates
+                    add(path)
+        # Absolute paths work even when Decky runs as root under a different
+        # XDG_RUNTIME_DIR. Never silently choose the known bottom compositor.
+        return [os.fsencode(path) for path in candidates]
 
     def connect(self):
         if self._display:
@@ -236,6 +255,7 @@ class GamescopeMetricsReader:
 
             try:
                 self._initialize_connected_display()
+                self.display_name = os.fsdecode(display_name)
                 return
             except GamescopeMetricsError as error:
                 last_error = error
@@ -429,71 +449,74 @@ class GamescopeMetricsReader:
         x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
         x11.XCloseDisplay.restype = ctypes.c_int
 
-        display_names = [None]
-        display_env = os.environ.get("DISPLAY")
-        if display_env:
-            display_names.append(display_env.encode("utf-8"))
-        for socket_path in sorted(glob.glob("/tmp/.X11-unix/X*")):
-            suffix = os.path.basename(socket_path)[1:]
-            candidate = f":{suffix}".encode("utf-8")
-            if candidate not in display_names:
-                display_names.append(candidate)
-
-        display = None
+        override = os.environ.get("SDC_X11_DISPLAY")
+        display_names = []
+        if override:
+            display_names = [os.fsencode(override)]
+        else:
+            # Try every accessible Xwayland root, not just the first one.
+            # Steam UI and empty roots are not game candidates.
+            display_env = os.environ.get("DISPLAY")
+            if display_env:
+                display_names.append(os.fsencode(display_env))
+            for path in sorted(glob.glob("/tmp/.X11-unix/X*")):
+                suffix = os.path.basename(path)[1:]
+                if suffix.isdigit():
+                    candidate = f":{suffix}".encode()
+                    if candidate not in display_names:
+                        display_names.append(candidate)
         for display_name in display_names:
             display = x11.XOpenDisplay(display_name)
-            if display:
-                break
-        if not display:
-            raise GamescopeMetricsError("Gamescope-X11-Anzeige wurde nicht gefunden")
-
-        try:
-            root = x11.XDefaultRootWindow(display)
-            for property_name in (
-                b"GAMESCOPE_FOCUSED_APP_GFX",
-                b"GAMESCOPE_FOCUSED_APP",
-            ):
-                atom = x11.XInternAtom(display, property_name, 1)
-                if not atom:
-                    continue
-
-                actual_type = ctypes.c_ulong()
-                actual_format = ctypes.c_int()
-                item_count = ctypes.c_ulong()
-                bytes_after = ctypes.c_ulong()
-                value_ptr = ctypes.POINTER(ctypes.c_ubyte)()
-
-                result = x11.XGetWindowProperty(
-                    display,
-                    root,
-                    atom,
-                    0,
-                    1,
-                    0,
-                    6,  # XA_CARDINAL
-                    ctypes.byref(actual_type),
-                    ctypes.byref(actual_format),
-                    ctypes.byref(item_count),
-                    ctypes.byref(bytes_after),
-                    ctypes.byref(value_ptr),
-                )
-                try:
-                    if (
-                        result == 0
-                        and actual_format.value == 32
-                        and item_count.value > 0
-                        and value_ptr
-                    ):
-                        value = ctypes.cast(
-                            value_ptr, ctypes.POINTER(ctypes.c_ulong)
-                        )[0]
-                        if value:
-                            return int(value & 0xFFFFFFFF)
-                finally:
-                    if value_ptr:
-                        x11.XFree(value_ptr)
-        finally:
-            x11.XCloseDisplay(display)
+            if not display:
+                continue
+            try:
+                root = x11.XDefaultRootWindow(display)
+                for property_name in (
+                    b"GAMESCOPE_FOCUSED_APP_GFX",
+                    b"GAMESCOPE_FOCUSED_APP",
+                ):
+                    atom = x11.XInternAtom(display, property_name, 1)
+                    if not atom:
+                        continue
+    
+                    actual_type = ctypes.c_ulong()
+                    actual_format = ctypes.c_int()
+                    item_count = ctypes.c_ulong()
+                    bytes_after = ctypes.c_ulong()
+                    value_ptr = ctypes.POINTER(ctypes.c_ubyte)()
+    
+                    result = x11.XGetWindowProperty(
+                        display,
+                        root,
+                        atom,
+                        0,
+                        1,
+                        0,
+                        6,  # XA_CARDINAL
+                        ctypes.byref(actual_type),
+                        ctypes.byref(actual_format),
+                        ctypes.byref(item_count),
+                        ctypes.byref(bytes_after),
+                        ctypes.byref(value_ptr),
+                    )
+                    try:
+                        if (
+                            result == 0
+                            and actual_format.value == 32
+                            and item_count.value > 0
+                            and value_ptr
+                        ):
+                            value = ctypes.cast(
+                                value_ptr, ctypes.POINTER(ctypes.c_ulong)
+                            )[0]
+                            app_id = int(value & 0xFFFFFFFF)
+                            if app_id not in (0, 769):
+                                return app_id
+                    finally:
+                        if value_ptr:
+                            x11.XFree(value_ptr)
+            finally:
+                x11.XCloseDisplay(display)
 
         raise GamescopeMetricsError("Keine fokussierte Gamescope-App gefunden")
 

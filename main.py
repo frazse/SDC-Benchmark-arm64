@@ -3,6 +3,8 @@ import csv
 import datetime
 import glob
 import math
+import json
+import platform
 import os
 import re
 import struct
@@ -23,6 +25,7 @@ if PY_MODULES_DIR not in sys.path:
 
 from gamescope_metrics import GamescopeMetricsReader
 from png_chart import generate_benchmark_png
+from telemetry import Telemetry
 
 
 SUPPORTED_LANGUAGES = {"de", "en", "es", "fr"}
@@ -232,6 +235,11 @@ def _classify_error(error):
 class Plugin:
     def __init__(self):
         self.is_running = False
+        self.stop_event = threading.Event()
+        self.elapsed = 0
+        self.manual = False
+        self.last_telemetry_path = ""
+        self.last_summary_path = ""
         self.countdown = 0
         self.time_left = 0
         self.benchmark_thread = None
@@ -252,24 +260,28 @@ class Plugin:
         )
 
     async def _main(self):
-        decky.logger.info("SDC Benchmark 1.7.1 initialized.")
+        decky.logger.info("SDC Benchmark ARM64 1.8.0 initialized.")
 
     async def _unload(self):
-        self.is_running = False
+        self.stop_event.set()
         if self.benchmark_thread and self.benchmark_thread.is_alive():
             self.benchmark_thread.join(timeout=1.5)
         decky.logger.info("SDC Benchmark entladen.")
 
-    async def start_benchmark(self, duration: int = 60, language: str = "de"):
-        if self.is_running:
+    async def start_benchmark(self, duration: int = 0, language: str = "en"):
+        if self.is_running or (self.benchmark_thread and self.benchmark_thread.is_alive()):
             return {
                 "status": "error",
                 "error_code": "already_running",
                 "message": "The benchmark is already running.",
             }
 
-        duration = max(30, min(360, int(duration)))
-        duration = max(30, min(360, ((duration + 15) // 30) * 30))
+        duration = max(0, int(duration))
+        self.manual = duration == 0
+        self.stop_event.clear()
+        self.elapsed = 0
+        self.last_telemetry_path = ""
+        self.last_summary_path = ""
         language = str(language).lower().split("-")[0]
         if language not in SUPPORTED_LANGUAGES:
             language = "en"
@@ -295,11 +307,10 @@ class Plugin:
         return {"status": "success"}
 
     async def stop_benchmark(self):
-        self.is_running = False
-        self.status = "Stopped"
-        self.countdown = 0
-        self.time_left = 0
-        return {"status": "stopped"}
+        if self.is_running and self.status not in ("Finalizing", "Finished", "Error"):
+            self.stop_event.set()
+            self.status = "Stopping"
+        return {"status": "stopping"}
 
     async def get_status(self):
         return {
@@ -307,6 +318,10 @@ class Plugin:
             "status": self.status,
             "countdown": self.countdown,
             "time_left": self.time_left,
+            "elapsed": self.elapsed,
+            "manual": self.manual,
+            "last_telemetry": self.last_telemetry_path,
+            "last_summary": self.last_summary_path,
             "last_csv": self.last_csv_path,
             "last_png": self.last_png_path,
             "error": self.last_error,
@@ -347,92 +362,103 @@ class Plugin:
     def _run_benchmark_process(self, duration: int):
         metrics_reader = None
         try:
-            while self.countdown > 0 and self.is_running:
-                time.sleep(1)
+            while self.countdown > 0 and not self.stop_event.wait(1):
                 self.countdown -= 1
 
-            if not self.is_running:
+            if self.stop_event.is_set():
                 self.status = "Stopped"
                 return
 
             self.status = "Running"
             self.time_left = duration
-
+            user_home = decky.DECKY_USER_HOME
             app_id = GamescopeMetricsReader.get_focused_app_id()
-            self.game_name = _resolve_game_name(app_id, decky.DECKY_USER_HOME)
-            decky.logger.info(
-                f"Benchmark target: {self.game_name} (Gamescope app ID {app_id})"
-            )
-            metrics_reader = GamescopeMetricsReader()
+            self.game_name = _resolve_game_name(app_id, user_home)
+            metrics_reader = GamescopeMetricsReader(user_home=user_home)
             metrics_reader.start(app_id)
+            self.measurement_source = "Gamescope"
+            decky.logger.info(f"Benchmark target: {self.game_name} ({app_id}), {metrics_reader.display_name}")
 
-            now_str = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-            csv_filename = f"benchmark_{now_str}.csv"
-            csv_path = os.path.join(self.downloads_dir, csv_filename)
+            now_str = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S_%f")
+            prefix = os.path.join(self.downloads_dir, f"benchmark_{now_str}")
+            csv_path = prefix + ".csv"
+            telemetry_path = prefix + ".telemetry.csv"
             os.makedirs(self.downloads_dir, exist_ok=True)
-
-            data_points = []
+            telemetry = Telemetry()
             start_time = time.monotonic()
+            next_telemetry = start_time
             self.last_csv_path = csv_path
+            self.last_telemetry_path = telemetry_path
 
-            with open(csv_path, mode="w", newline="", encoding="utf-8") as csv_file:
+            with open(csv_path, "w", newline="", encoding="utf-8") as csv_file, \
+                 open(telemetry_path, "w", newline="", encoding="utf-8") as telemetry_file:
                 writer = csv.writer(csv_file)
                 writer.writerow(["Timestamp_s", "FPS", "Frametime_ms"])
-
-                while self.is_running:
+                sensors = csv.DictWriter(telemetry_file, fieldnames=telemetry.fields)
+                sensors.writeheader()
+                while not self.stop_event.is_set():
                     elapsed_total = time.monotonic() - start_time
-                    if elapsed_total >= duration:
+                    if duration and elapsed_total >= duration:
                         break
-
                     samples = metrics_reader.poll(timeout=0.25)
-                    wrote_samples = False
                     for sample_time, fps, frametime_ms in samples:
                         elapsed = sample_time - start_time
-                        if elapsed < 0 or elapsed > duration:
+                        if elapsed < 0 or (duration and elapsed > duration):
                             continue
-
-                        row = (
-                            round(elapsed, 4),
-                            round(fps, 3),
-                            round(frametime_ms, 3),
-                        )
-                        writer.writerow(row)
-                        data_points.append(row)
+                        writer.writerow((round(elapsed, 6), round(fps, 3), round(frametime_ms, 6)))
                         self.sample_count += 1
-                        wrote_samples = True
-
-                    if wrote_samples:
+                    now = time.monotonic()
+                    self.elapsed = int(now - start_time)
+                    self.time_left = max(0, math.ceil(duration - (now - start_time))) if duration else 0
+                    if now >= next_telemetry:
+                        sensors.writerow(telemetry.sample(now - start_time))
                         csv_file.flush()
-
-                    remaining = duration - (time.monotonic() - start_time)
-                    self.time_left = max(0, math.ceil(remaining))
+                        telemetry_file.flush()
+                        next_telemetry = now + 1
+                    if not self.sample_count and now - start_time >= 15:
+                        raise BenchmarkRuntimeError("no_frames", "No frame events from Gamescope after 15 seconds. Check game focus and protocol support.")
 
             metrics_reader.stop()
-
-            if not self.is_running:
-                self.status = "Stopped"
-                self.time_left = 0
+            self.status = "Finalizing"
+            self.time_left = 0
+            if not self.sample_count:
+                self.status = "Stopped" if self.stop_event.is_set() else "Error"
+                if self.status == "Error":
+                    raise BenchmarkRuntimeError("no_frames", "No frame events received.")
                 return
 
-            if not data_points:
-                raise BenchmarkRuntimeError(
-                    "no_frames",
-                    "Gamescope hat keine Frames geliefert. Bitte sicherstellen, "
-                    "dass beim Start ein Spiel fokussiert ist."
-                )
-
-            if data_points:
-                png_path = os.path.join(
-                    self.downloads_dir, f"benchmark_{now_str}.png"
-                )
-                if self._generate_chart(data_points, png_path):
-                    self.last_png_path = png_path
-
-            self.is_running = False
-            self.time_left = 0
+            # Do not keep unbounded frame records in RAM while recording.
+            # Read the completed CSV only after stopping, for report generation.
+            with open(csv_path, newline="", encoding="utf-8") as csv_file:
+                rows = csv.reader(csv_file)
+                next(rows, None)
+                data_points = [tuple(map(float, row)) for row in rows]
+            frametimes = sorted(row[2] for row in data_points)
+            count = len(frametimes)
+            def low(fraction):
+                slow = frametimes[-max(1, math.ceil(count * fraction)):]
+                return 1000 / (sum(slow) / len(slow))
+            summary_path = prefix + ".json"
+            summary = {
+                "schema_version": 1, "game": self.game_name, "app_id": app_id,
+                "date": datetime.datetime.now().astimezone().isoformat(),
+                "architecture": platform.machine(), "kernel": platform.release(),
+                "gamescope_display": metrics_reader.display_name,
+                "source": "Gamescope presented-frame events", "duration_s": self.elapsed,
+                "frame_count": count, "average_fps": 1000 / (sum(frametimes) / count),
+                "1_percent_low_fps": low(.01), "0_1_percent_low_fps": low(.001),
+                "max_frametime_ms": frametimes[-1],
+                "frames_csv": os.path.basename(csv_path),
+                "telemetry_csv": os.path.basename(telemetry_path),
+            }
+            with open(summary_path, "w", encoding="utf-8") as handle:
+                json.dump(summary, handle, indent=2)
+            self.last_summary_path = summary_path
+            png_path = prefix + ".png"
+            if self._generate_chart(data_points, png_path):
+                self.last_png_path = png_path
             self.status = "Finished"
         except Exception as error:
-            self.is_running = False
             self.countdown = 0
             self.time_left = 0
             self.status = "Error"
@@ -442,6 +468,9 @@ class Plugin:
         finally:
             if metrics_reader:
                 metrics_reader.close()
+            self.countdown = 0
+            self.time_left = 0
+            self.is_running = False
 
     def _generate_chart(self, data_points, output_png_path):
         """Erstellt den PNG-Bericht ohne externe Python-Abhängigkeiten."""

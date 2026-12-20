@@ -427,9 +427,9 @@ def generate_benchmark_png(
     frametimes = [point[2] for point in cleaned]
     duration = max(timestamps[-1], 0.001)
 
-    average_fps = sum(fps_values) / len(fps_values)
-    one_low = _low_average(fps_values, 0.01)
-    point_one_low = _low_average(fps_values, 0.001)
+    average_fps = 1000.0 / (sum(frametimes) / len(frametimes))
+    one_low = 1000.0 / (-_low_average([-v for v in frametimes], 0.01))
+    point_one_low = 1000.0 / (-_low_average([-v for v in frametimes], 0.001))
     minimum_fps = min(fps_values)
     p99_frametime = _percentile(frametimes, 0.99)
     max_frametime = max(frametimes)

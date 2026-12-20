@@ -4,8 +4,11 @@
   "flags": [],
   "api_version": 1,
   "publish": {
-    "tags": ["benchmark", "performance"],
-    "description": "Multilingual Gamescope benchmark with per-frame metrics, CSV and PNG reports.",
+    "tags": [
+      "benchmark",
+      "performance"
+    ],
+    "description": "Gamescope benchmark for x86-64 and ARM64, with manual recordings, frame CSV, telemetry and PNG reports.",
     "image": "https://opengraph.githubassets.com/1/SteamDeckHomebrew/PluginLoader"
   }
 }
