@@ -406,6 +406,7 @@ def generate_benchmark_png(
     language="en",
     game_name="",
     game_resolution=None,
+    session_metadata=None,
 ):
     """Create a 1920x1080 benchmark report using only the Python standard library."""
     cleaned = []
@@ -470,6 +471,18 @@ def generate_benchmark_png(
         resolution = f"{game_resolution['width']}X{game_resolution['height']}"
     subtitle = f"{source} | {duration:.1f} S | {len(cleaned)} FRAMES | GAME WINDOW {resolution}"
     canvas.text(92, 45, _fit_text(canvas, subtitle, 910, scale=1), MUTED, scale=1)
+    meta = session_metadata or {}
+    profile = meta.get("performance_profile") or {}
+    driver = meta.get("configured_gpu_driver") or {}
+    details = []
+    if profile:
+        details.append(("PROFILE " if profile.get("live") else "SAVED PROFILE ") + str(profile.get("name", "UNKNOWN")))
+    if driver:
+        details.append("TURNIP SET " + str(driver.get("label", driver.get("id", "UNKNOWN"))) + (" " + str(driver["version"]) if driver.get("version") else ""))
+    if meta.get("fexProfile"):
+        details.append("FEX " + str(meta["fexProfile"]))
+    if details:
+        canvas.text(92, 57, _fit_text(canvas, " | ".join(details), 1150, scale=1), MUTED, scale=1)
     created_at = datetime.datetime.now().strftime("%Y-%m-%d | %H:%M:%S")
     canvas.text(1254, 45, created_at, MUTED, scale=1, align="right")
 

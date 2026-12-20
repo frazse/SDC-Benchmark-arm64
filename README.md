@@ -2,7 +2,7 @@
 
 Fork of [SDC Benchmark](https://github.com/Steamdeckchecker/SDC-Benchmark-), by Fabian Petrusky. The original BSD-3-Clause license and report renderer are retained.
 
-**Version 1.8.2** targets ArmadaOS (AYN Thor) and standard x86-64 SteamOS/Gamescope sessions. The backend is architecture-neutral Python with ctypes bindings to system Wayland and X11 libraries. ARM64 Gamescope frame capture and report export were verified on an AYN Thor Max running ArmadaOS. GPU frequency and battery telemetry corrections in 1.8.1 require an additional on-device test.
+**Version 1.8.3** targets ArmadaOS (AYN Thor) and standard x86-64 SteamOS/Gamescope sessions. The backend is architecture-neutral Python with ctypes bindings to system Wayland and X11 libraries. ARM64 Gamescope frame capture and report export were verified on an AYN Thor Max running ArmadaOS. GPU frequency and battery telemetry corrections in 1.8.1 require an additional on-device test.
 
 ## Installation
 
@@ -34,6 +34,10 @@ Every session writes files to the Decky user's Downloads folder. The JSON and PN
 Unsupported or inaccessible sensors produce blank values, not artificial zeroes. GPU frequency uses MSM/Adreno `*.gpu/cur_freq` via devfreq when available. GPU utilization uses a readable, unambiguous MSM `perf_now` debugfs percentage if exposed by the kernel; otherwise it remains blank. Battery power uses the magnitude of `voltage_now * current_now` when both are available (with micro-unit conversion); raw `power_now`, voltage, signed current, temperature and source are also retained for auditing. If either measurement is unavailable, the raw driver power is used and marked unverified. Battery power is whole-device battery power, not APU TDP. The original PNG is frame-focused; telemetry plots and comparison UI are future work.
 
 Average FPS is calculated as the inverse of mean frame duration. Low FPS is the inverse of the mean duration of the slowest 1% / 0.1% of recorded frames.
+
+## Benchmark session metadata
+
+The PNG header includes the active performance profile and configured Armada Turnip driver label/version (when available), plus the FEX preset. The JSON includes the source of each value, actual CPU policy frequency limits/governors and GPU devfreq limits, OS build and device model, and the profile observed at the end of the run. The profile is queried from the live system D-Bus power service; any saved profile fallback is explicitly labeled non-live. Armada Control global/per-game driver choices are resolved using the OS configuration, including disabled per-game overrides and custom drivers. This is the configured driver, not proof of what the game loaded. The plugin also records Vulkan manifest overrides, compatibility tool names and known graphics libraries observed in matching game processes when accessible. No arbitrary environment variables or process command lines are saved. Metadata collection is bounded and occurs before recording and after stopping, not in the frame sampling loop. Missing values are omitted or null; no system settings are changed.
 
 ## Development
 

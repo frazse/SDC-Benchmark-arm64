@@ -20,6 +20,7 @@ sys.modules["decky"] = types.SimpleNamespace(DECKY_USER_HOME="", logger=logging.
 import main
 from gamescope_metrics import GamescopeMetricsReader
 from telemetry import Telemetry, battery_readings
+from session_metadata import armada_settings, driver_metadata, live_profile
 
 class FakeReader:
     display_name = "fake-main"
@@ -47,7 +48,9 @@ class BenchmarkTests(unittest.TestCase):
             main.decky.DECKY_USER_HOME = home
             plugin = main.Plugin()
             plugin._generate_chart = lambda points, path: pathlib.Path(path).write_bytes(b"test") > 0
-            with patch.object(main, "GamescopeMetricsReader", FakeReader):
+            with patch.object(main, "GamescopeMetricsReader", FakeReader), \
+                 patch.object(main, "collect_session_metadata", return_value={"armada_detected": True, "performance_profile":{"name":"Eco","live":True}}), \
+                 patch.object(main, "live_profile", return_value={"name":"Eco","live":True}):
                 result = asyncio.run(plugin.start_benchmark(0, "en"))
                 self.assertEqual(result["status"], "success")
                 plugin.countdown = 0
@@ -63,6 +66,7 @@ class BenchmarkTests(unittest.TestCase):
                 summary = json.loads(pathlib.Path(plugin.last_summary_path).read_text())
                 self.assertAlmostEqual(summary["average_fps"], 50)
                 self.assertEqual(summary["game_window_resolution"]["width"], 1920)
+                self.assertEqual(summary["session_metadata"]["performance_profile"]["name"], "Eco")
                 self.assertAlmostEqual(summary["1_percent_low_fps"], 50)
                 with open(plugin.last_telemetry_path) as f:
                     self.assertGreaterEqual(len(list(csv.reader(f))), 2)
@@ -123,6 +127,33 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(row["GPU_frequency_sensor"], gpu + "/cur_freq")
         self.assertEqual(row["GPU_usage_pct"], 53.2)
         self.assertEqual(row["GPU_sensor"], perf)
+
+    def test_armada_driver_precedence(self):
+        defaults = {"global":{"turnipDriver":"stable","fexProfile":"default"}}
+        overrides = {"global":{"turnipDriver":"devel"}, "games":{"1030300":{"turnipDriver":"winnative","fexProfile":"fast"}}}
+        settings, source = armada_settings(defaults, overrides, 1030300)
+        self.assertEqual(settings["turnipDriver"], "winnative")
+        self.assertEqual(settings["fexProfile"], "fast")
+        self.assertEqual(source, "per-game")
+        overrides["games"]["1030300"]["enabled"] = False
+        settings, source = armada_settings(defaults, overrides, 1030300)
+        self.assertEqual(settings["turnipDriver"], "devel")
+        self.assertEqual(source, "global")
+
+    def test_armada_driver_version(self):
+        with patch("session_metadata.object_file", return_value={"label":"Devel","version":"26.3.0"}):
+            result = driver_metadata({"turnipDriver":"devel"}, "per-game", "/home/armada")
+        self.assertEqual(result["id"], "devel")
+        self.assertEqual(result["version"], "26.3.0")
+        self.assertIn("configured", result["kind"])
+
+    def test_armada_live_profile(self):
+        reply = types.SimpleNamespace(returncode=0, stdout='s "Eco"\n')
+        with patch("session_metadata.subprocess.run", return_value=reply) as run:
+            result = live_profile(True)
+        self.assertEqual(result["name"], "Eco")
+        self.assertTrue(result["live"])
+        self.assertIn("org.armada.Power", run.call_args.args[0])
 
     def test_telemetry(self):
         telemetry = Telemetry()

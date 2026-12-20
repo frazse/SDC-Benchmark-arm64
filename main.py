@@ -26,6 +26,7 @@ if PY_MODULES_DIR not in sys.path:
 from gamescope_metrics import GamescopeMetricsReader
 from png_chart import generate_benchmark_png
 from telemetry import Telemetry
+from session_metadata import collect_session_metadata, live_profile
 
 
 SUPPORTED_LANGUAGES = {"de", "en", "es", "fr"}
@@ -252,6 +253,7 @@ class Plugin:
         self.report_language = "de"
         self.game_name = ""
         self.game_resolution = None
+        self.session_metadata = {}
         self.sample_count = 0
         self.downloads_dir = os.path.join(decky.DECKY_USER_HOME, "Downloads")
         self.logo_path = os.path.join(
@@ -261,7 +263,7 @@ class Plugin:
         )
 
     async def _main(self):
-        decky.logger.info("SDC Benchmark ARM64 1.8.2 initialized.")
+        decky.logger.info("SDC Benchmark ARM64 1.8.3 initialized.")
 
     async def _unload(self):
         self.stop_event.set()
@@ -379,6 +381,13 @@ class Plugin:
                 self.game_resolution = GamescopeMetricsReader.get_game_resolution(app_id)
             except Exception as error:
                 decky.logger.warning(f"Game window resolution unavailable: {error}")
+            try:
+                self.session_metadata = collect_session_metadata(app_id, user_home)
+            except Exception as error:
+                decky.logger.warning(f"Session metadata unavailable: {error}")
+            if self.stop_event.is_set():
+                self.status = "Stopped"
+                return
             metrics_reader = GamescopeMetricsReader(user_home=user_home)
             metrics_reader.start(app_id)
             self.measurement_source = "Gamescope"
@@ -432,6 +441,11 @@ class Plugin:
                     raise BenchmarkRuntimeError("no_frames", "No frame events received.")
                 return
 
+            try:
+                self.session_metadata["performance_profile_end"] = live_profile(
+                    self.session_metadata.get("armada_detected", False))
+            except Exception:
+                pass
             # Do not keep unbounded frame records in RAM while recording.
             # Read the completed CSV only after stopping, for report generation.
             with open(csv_path, newline="", encoding="utf-8") as csv_file:
@@ -450,6 +464,7 @@ class Plugin:
                 "architecture": platform.machine(), "kernel": platform.release(),
                 "gamescope_display": metrics_reader.display_name,
                 "game_window_resolution": self.game_resolution,
+                "session_metadata": self.session_metadata,
                 "source": "Gamescope presented-frame events", "duration_s": self.elapsed,
                 "frame_count": count, "average_fps": 1000 / (sum(frametimes) / count),
                 "1_percent_low_fps": low(.01), "0_1_percent_low_fps": low(.001),
@@ -489,6 +504,7 @@ class Plugin:
                 language=self.report_language,
                 game_name=self.game_name,
                 game_resolution=self.game_resolution,
+                session_metadata=self.session_metadata,
             )
             return True
         except Exception as error:
